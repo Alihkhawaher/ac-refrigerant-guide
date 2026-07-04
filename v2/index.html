@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="night">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AC Refrigerant Guide & Calculator</title>
+<meta name="description" content="AC refrigerant pressure-temperature charts, diagnostic calculators, and troubleshooting guide for R-134a, R-22, R-410A, and R-32.">
+<meta name="theme-color" content="#0077b6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AC Guide">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.json">
+<!-- Tailwind CSS + DaisyUI -->
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.14/dist/full.min.css" rel="stylesheet">
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<!-- sql.js (SQLite in browser for GitHub Pages) -->
+<script src="https://sql.js.org/dist/sql-wasm.js"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        accent: '#00b4d8',
+        accent2: '#0077b6',
+      }
+    }
+  }
+}
+</script>
+<style>
+  /* Minimal custom CSS — only what Tailwind can't handle */
+  [data-page].active { display: block !important; }
+  #jointDiagram { overflow: hidden; position: relative; user-select: none; -webkit-user-select: none; cursor: grab; }
+  #jointDiagram svg { cursor: grab; transform-origin: 0 0; }
+  #jointDiagram svg:active { cursor: grabbing; }
+  #jointDiagram .diag-comp { cursor: move !important; }
+  #jointDiagram svg text, #jointDiagram svg circle, #jointDiagram svg path { pointer-events: none; }
+  #jointDiagram svg rect:not([data-comp]) { pointer-events: none; }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  #jointDiagram .fan-blades { transform-box: view-box; animation: spin 2s linear infinite; }
+  @keyframes flowDash { to { stroke-dashoffset: -24; } }
+  #jointDiagram .pipe-flow { animation: flowDash 1s linear infinite; }
+  @keyframes coilGlow { 0%,100% { opacity: 0.35; } 50% { opacity: 0.55; } }
+  #jointDiagram .coil-pattern { animation: coilGlow 3s ease-in-out infinite; }
+  .sidebar-item.active-item { background: oklch(var(--p)); color: oklch(var(--pc)); border-radius: 0.5rem; }
+  /* Knowledge content styling */
+  .fix-step { background: oklch(var(--b3)); border-left: 3px solid oklch(var(--su)); padding: 6px 12px; margin: 4px 0; border-radius: 4px; font-size: 0.875rem; }
+  .collapse-content h4 { color: oklch(var(--wa)); margin: 12px 0 4px; font-size: 0.95rem; font-weight: 600; }
+  .collapse-content ul { padding-left: 1.25rem; margin: 4px 0; list-style-type: disc; }
+  .collapse-content li { margin-bottom: 2px; font-size: 0.875rem; }
+  .collapse-content p { font-size: 0.875rem; margin: 6px 0; opacity: 0.8; }
+  .collapse-content table { font-size: 0.8rem; }
+  .collapse-content table th { background: oklch(var(--b3)); }
+  /* Instructions page styling */
+  .instructions { counter-reset: step; }
+  .instructions .step {
+    position: relative;
+    padding-left: 2.75rem;
+    margin-bottom: 0.75rem;
+    min-height: 2rem;
+    font-size: 0.875rem;
+    line-height: 1.6;
+  }
+  .instructions .step::before {
+    counter-increment: step;
+    content: counter(step);
+    position: absolute;
+    left: 0; top: 0;
+    width: 2rem; height: 2rem;
+    background: oklch(var(--p));
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: oklch(var(--pc));
+  }
+  .instructions .step strong { color: oklch(var(--p)); }
+  [dir="rtl"] .instructions .step { padding-left: 0; padding-right: 2.75rem; }
+  [dir="rtl"] .instructions .step::before { left: auto; right: 0; }
+</style>
+</head>
+<body class="min-h-screen bg-base-300">
+
+<!-- ===== DRAWER LAYOUT ===== -->
+<div class="drawer lg:drawer-open">
+  <input id="sidebar-toggle" type="checkbox" class="drawer-toggle">
+
+  <!-- ===== MAIN CONTENT ===== -->
+  <div class="drawer-content flex flex-col">
+    <!-- Top navbar -->
+    <div class="navbar bg-base-200 border-b border-base-content/10 px-4 sticky top-0 z-30">
+      <div class="flex-none lg:hidden">
+        <label for="sidebar-toggle" class="btn btn-square btn-ghost">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </label>
+      </div>
+      <div class="flex-1">
+        <span class="text-lg font-bold hidden sm:inline">❄️ AC Refrigerant Guide</span>
+      </div>
+      <div class="flex-none flex items-center gap-2">
+        <!-- Refrigerant selector -->
+        <div class="btn-group" id="refSelector">
+          <button class="btn btn-sm btn-active" data-ref="r134a">R-134a</button>
+          <button class="btn btn-sm" data-ref="r22">R-22</button>
+          <button class="btn btn-sm" data-ref="r410a">R-410A</button>
+          <button class="btn btn-sm" data-ref="r32">R-32</button>
+        </div>
+        <a href="https://github.com/Alihkhawaher/ac-refrigerant-guide" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-ghost" title="View on GitHub">
+          <svg height="18" width="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+        <button class="btn btn-sm btn-ghost" onclick="toggleLang()" id="langBtn">🌐 عربي</button>
+      </div>
+    </div>
+
+    <!-- ===== PAGE CONTENT ===== -->
+    <div class="p-4 lg:p-6 flex-1 overflow-auto">
+      <div class="max-w-5xl mx-auto">
+
+        <!-- ===== WELCOME DASHBOARD ===== -->
+        <div data-page="home" class="page-section">
+          <h2 class="text-2xl font-bold mb-1 text-primary">❄️ AC Refrigerant Guide</h2>
+          <p class="text-base-content/60 text-sm mb-6">Your complete reference for AC refrigerant diagnostics, charging, and troubleshooting.</p>
+
+          <!-- Quick Pressure Reference -->
+          <div class="card bg-base-200 shadow-lg mb-6">
+            <div class="card-body">
+              <h3 class="card-title text-sm mb-3">📊 Quick Pressure Reference</h3>
+              <div class="form-control mb-4">
+                <label class="label py-1"><span class="label-text text-xs">🌡️ Ambient Temperature</span></label>
+                <div class="flex items-center gap-3">
+                  <input type="range" id="homeAmbSlider" min="18" max="55" value="35" class="range range-primary range-sm flex-1">
+                  <input type="number" class="input input-bordered input-sm w-16 text-center" id="homeAmbInput" value="35">
+                  <span class="text-sm opacity-60">°C</span>
+                </div>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="table table-sm table-zebra" id="homePressureTable">
+                  <thead>
+                    <tr><th>Refrigerant</th><th>Suction (Low)</th><th>Discharge (High)</th><th>Static (Off)</th></tr>
+                  </thead>
+                  <tbody id="homePressureBody"></tbody>
+                </table>
+              </div>
+              <p class="text-xs opacity-50 mt-2">All values in PSIG. Adjust slider for your ambient temperature.</p>
+            </div>
+          </div>
+
+          <!-- Quick Actions -->
+          <h3 class="text-lg font-semibold mb-3">What would you like to do?</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+            <a href="#" onclick="navigateTo('vehicle');return false;" class="card bg-base-200 shadow hover:shadow-lg hover:border-primary transition-all cursor-pointer">
+              <div class="card-body p-4">
+                <div class="text-2xl mb-1">🚗</div>
+                <h4 class="card-title text-sm">Look Up Vehicle AC Specs</h4>
+                <p class="text-xs opacity-60">Find refrigerant type and quantity for any car make/model/year.</p>
+              </div>
+            </a>
+            <a href="#" onclick="navigateTo('ptchart');return false;" class="card bg-base-200 shadow hover:shadow-lg hover:border-primary transition-all cursor-pointer">
+              <div class="card-body p-4">
+                <div class="text-2xl mb-1">📊</div>
+                <h4 class="card-title text-sm">Pressure-Temperature Chart</h4>
+                <p class="text-xs opacity-60">View PT curves for R-134a, R-22, R-410A, and R-32.</p>
+              </div>
+            </a>
+            <a href="#" onclick="navigateTo('calculators');return false;" class="card bg-base-200 shadow hover:shadow-lg hover:border-primary transition-all cursor-pointer">
+              <div class="card-body p-4">
+                <div class="text-2xl mb-1">🔧</div>
+                <h4 class="card-title text-sm">Diagnose AC Problem</h4>
+                <p class="text-xs opacity-60">Superheat, subcooling, and ambient pressure calculators.</p>
+              </div>
+            </a>
+            <a href="#" onclick="navigateTo('diagram');return false;" class="card bg-base-200 shadow hover:shadow-lg hover:border-primary transition-all cursor-pointer">
+              <div class="card-body p-4">
+                <div class="text-2xl mb-1">📐</div>
+                <h4 class="card-title text-sm">AC System Diagram</h4>
+                <p class="text-xs opacity-60">Interactive P&ID with live pressure and temperature values.</p>
+              </div>
+            </a>
+            <a href="#" onclick="navigateTo('instructions');return false;" class="card bg-base-200 shadow hover:shadow-lg hover:border-primary transition-all cursor-pointer">
+              <div class="card-body p-4">
+                <div class="text-2xl mb-1">📋</div>
+                <h4 class="card-title text-sm">Charging Instructions</h4>
+                <p class="text-xs opacity-60">Step-by-step guide for each refrigerant type.</p>
+              </div>
+            </a>
+            <a href="#" onclick="navigateTo('commonknowledge');return false;" class="card bg-base-200 shadow hover:shadow-lg hover:border-primary transition-all cursor-pointer">
+              <div class="card-body p-4">
+                <div class="text-2xl mb-1">📖</div>
+                <h4 class="card-title text-sm">Common Knowledge</h4>
+                <p class="text-xs opacity-60">FAQ-style AC diagnostics and troubleshooting topics.</p>
+              </div>
+            </a>
+          </div>
+
+          <div class="alert alert-info py-2">
+            <span class="text-sm">💡 <strong>Tip:</strong> Select your refrigerant type (R-134a, R-22, R-410A, R-32) from the top bar to get accurate readings across all tools.</span>
+          </div>
+        </div>
+
+        <!-- VEHICLE LOOKUP -->
+        <div data-page="vehicle" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-2 text-primary">🚗 Vehicle AC Refrigerant Lookup</h2>
+          <p class="text-base-content/60 text-sm mb-4">Search by make, model, and year to find the correct refrigerant type, quantity, and compressor oil.</p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div class="form-control">
+              <label class="label"><span class="label-text font-semibold" data-en="Make" data-ar="الشركة">Make</span></label>
+              <select id="vMake" class="select select-bordered select-sm w-full"><option value="">Loading...</option></select>
+            </div>
+            <div class="form-control">
+              <label class="label"><span class="label-text font-semibold" data-en="Model" data-ar="الموديل">Model</span></label>
+              <select id="vModel" class="select select-bordered select-sm w-full" disabled><option value="">Select Make first</option></select>
+            </div>
+            <div class="form-control">
+              <label class="label"><span class="label-text font-semibold" data-en="Year" data-ar="السنة">Year</span></label>
+              <select id="vYear" class="select select-bordered select-sm w-full" disabled><option value="">Select Model first</option></select>
+            </div>
+          </div>
+          <div id="vehicleResult" class="hidden mb-6"></div>
+          <div class="divider" data-en="OR" data-ar="أو">OR</div>
+          <div class="form-control mb-4">
+            <input type="text" id="vSearch" class="input input-bordered input-sm" placeholder="🔍 Search by model name...">
+          </div>
+          <div id="vehicleLoading" class="hidden text-center py-8">
+            <span class="loading loading-spinner loading-lg text-primary"></span>
+            <p class="text-sm opacity-60 mt-2" data-en="Loading vehicle database..." data-ar="جاري تحميل قاعدة بيانات المركبات...">Loading vehicle database...</p>
+          </div>
+          <div id="vehicleTable" class="hidden">
+            <div class="overflow-x-auto">
+              <table class="table table-sm table-zebra" id="vTableEl">
+                <thead><tr><th data-en="Make" data-ar="الشركة">Make</th><th data-en="Model" data-ar="الموديل">Model</th><th data-en="Year" data-ar="السنة">Year</th><th data-en="Refrigerant" data-ar="المبرد">Refrigerant</th><th data-en="Qty (g)" data-ar="الكمية (غ)">Qty (g)</th><th data-en="Oil" data-ar="الزيت">Oil</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div id="vehicleEmpty" class="text-center py-8 opacity-50">
+            <p data-en="Loading vehicle database..." data-ar="جاري تحميل قاعدة بيانات المركبات...">Loading vehicle database...</p>
+          </div>
+          <div class="alert alert-warning mt-4 py-2">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <span class="text-sm" data-en="Always verify with the label under the hood of the specific vehicle." data-ar="تحقق دائماً من الملصق تحت غطاء السيارة.">Always verify with the label under the hood of the specific vehicle.</span>
+          </div>
+        </div>
+
+        <!-- OVERVIEW -->
+        <div data-page="overview" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-4 text-primary" id="refTitle">R-134a</h2>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4" id="infoGrid"></div>
+          <div id="refDescription"></div>
+        </div>
+
+        <!-- INSTRUCTIONS -->
+        <div data-page="instructions" class="page-section hidden">
+          <div id="instructionsContent"></div>
+        </div>
+
+        <!-- PT CHART -->
+        <div data-page="ptchart" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-2 text-primary">
+            <span data-en="Pressure-Temperature Chart" data-ar="مخطط الضغط-الحرارة">Pressure-Temperature Chart</span>
+            <span id="ptChartRef" class="text-sm font-normal opacity-50"></span>
+          </h2>
+          <div class="card bg-base-200 shadow-lg mb-6">
+            <div class="card-body p-4">
+              <div style="height:350px;"><canvas id="ptCanvas"></canvas></div>
+            </div>
+          </div>
+          <div class="card bg-base-200 shadow">
+            <div class="card-body p-4">
+              <div class="overflow-x-auto max-h-96">
+                <table class="table table-sm table-zebra" id="ptTable">
+                  <thead><tr><th data-en="Temp (°C)" data-ar="الحرارة (°C)">Temp (°C)</th><th data-en="Pressure (PSIG)" data-ar="الضغط (PSIG)">Pressure (PSIG)</th><th data-en="Phase" data-ar="المرحلة">Phase</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CALCULATORS -->
+        <div data-page="calculators" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-2 text-primary">
+            <span data-en="📊 Pressure ↔ Temperature —" data-ar="📊 الضغط ↔ الحرارة —">📊 Pressure ↔ Temperature —</span>
+            <span class="calc-ref-name">R-134a</span>
+          </h2>
+          <p class="text-base-content/60 text-sm mb-4" data-en="Use the sliders to look up saturation values." data-ar="استخدم أشرطة التمرير للبحث عن قيم التشبع.">Use the sliders to look up saturation values.</p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+            <div class="card bg-base-200 shadow">
+              <div class="card-body p-4">
+                <label class="label"><span class="label-text" data-en="🌡️ Temperature → Pressure" data-ar="🌡️ الحرارة → الضغط">🌡️ Temperature → Pressure</span></label>
+                <div class="flex items-center gap-3">
+                  <input type="range" id="ptSliderTemp" min="-15" max="150" value="25" class="range range-primary range-sm flex-1">
+                  <input type="number" class="input input-bordered input-sm w-20 text-center" id="ptTempInput" value="25">
+                  <span class="text-sm opacity-60">°C</span>
+                </div>
+                <div class="stat bg-base-300 rounded-lg p-3 mt-3">
+                  <div class="stat-title text-xs" data-en="Saturation Pressure" data-ar="ضغط التشبع">Saturation Pressure</div>
+                  <div class="stat-value text-2xl text-primary"><span id="ptRPressure">—</span> <span class="text-sm font-normal opacity-60">PSIG</span></div>
+                </div>
+                <div id="ptPressureInfo" class="mt-2"></div>
+              </div>
+            </div>
+            <div class="card bg-base-200 shadow">
+              <div class="card-body p-4">
+                <label class="label"><span class="label-text" data-en="🔵 Pressure → Temperature" data-ar="🔵 الضغط → الحرارة">🔵 Pressure → Temperature</span></label>
+                <div class="flex items-center gap-3">
+                  <input type="range" id="ptSliderPress" min="0" max="500" value="70" class="range range-info range-sm flex-1">
+                  <input type="number" class="input input-bordered input-sm w-20 text-center" id="ptPressInput" value="70">
+                  <span class="text-sm opacity-60">PSIG</span>
+                </div>
+                <div class="stat bg-base-300 rounded-lg p-3 mt-3">
+                  <div class="stat-title text-xs" data-en="Saturation Temperature" data-ar="حرارة التشبع">Saturation Temperature</div>
+                  <div class="stat-value text-2xl text-info"><span id="ptRTemp2">—</span> <span class="text-sm font-normal opacity-60">°C</span></div>
+                </div>
+                <div id="ptTempInfo" class="mt-2"></div>
+              </div>
+            </div>
+          </div>
+          <div class="divider"></div>
+          <!-- Ambient Advisor -->
+          <h2 class="text-2xl font-bold mb-2 text-primary">
+            <span data-en="☀️ Ambient Temperature Advisor —" data-ar="☀️ مستشار حرارة المحيط —">☀️ Ambient Temperature Advisor —</span>
+            <span class="calc-ref-name">R-134a</span>
+          </h2>
+          <p class="text-base-content/60 text-sm mb-4" data-en="Set the outside temperature to see recommended pressures." data-ar="اضبط حرارة الخارج لرؤية الضغوط الموصى بها.">Set the outside temperature to see recommended pressures.</p>
+          <div class="card bg-base-200 shadow mb-4">
+            <div class="card-body p-4">
+              <label class="label"><span class="label-text" data-en="🌡️ Outside / Ambient Temperature" data-ar="🌡️ الحرارة الخارجية / المحيطة">🌡️ Outside / Ambient Temperature</span></label>
+              <div class="flex items-center gap-3">
+                <input type="range" id="ambSliderTemp" min="10" max="55" value="32" class="range range-warning range-sm flex-1">
+                <input type="number" class="input input-bordered input-sm w-20 text-center" id="ambTempInput" value="32">
+                <span class="text-sm opacity-60">°C</span>
+              </div>
+            </div>
+          </div>
+          <div id="ambInfoGrid" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
+          <div id="ambPressures"></div>
+          <div id="ambTips"></div>
+          <div class="divider"></div>
+          <!-- Superheat -->
+          <h2 class="text-2xl font-bold mb-2 text-primary">
+            <span data-en="🌡️ Superheat —" data-ar="🌡️ السوبريتي —">🌡️ Superheat —</span>
+            <span class="calc-ref-name">R-134a</span>
+          </h2>
+          <p class="text-base-content/60 text-sm mb-4" data-en="Actual Suction Line Temp − Saturation Temp = Superheat." data-ar="حرارة خط الشفط الفعلية − حرارة التشبع = السوبريتي.">Actual Suction Line Temp − Saturation Temp = Superheat.</p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            <div class="form-control">
+              <label class="label"><span class="label-text" data-en="Suction Line Pressure" data-ar="ضغط خط الشفط">Suction Line Pressure</span></label>
+              <div class="flex items-center gap-3">
+                <input type="range" id="shSliderPressure" min="5" max="300" value="35" class="range range-sm flex-1">
+                <input type="number" class="input input-bordered input-sm w-20 text-center" id="shPressure" value="35">
+                <span class="text-sm opacity-60">PSIG</span>
+              </div>
+            </div>
+            <div class="form-control">
+              <label class="label"><span class="label-text" data-en="Actual Suction Line Temperature" data-ar="حرارة خط الشفط الفعلية">Actual Suction Line Temperature</span></label>
+              <div class="flex items-center gap-3">
+                <input type="range" id="shSliderTemp" min="-20" max="50" value="10" class="range range-sm flex-1">
+                <input type="number" class="input input-bordered input-sm w-20 text-center" id="shActualTemp" value="10">
+                <span class="text-sm opacity-60">°C</span>
+              </div>
+            </div>
+          </div>
+          <div class="stat bg-base-200 rounded-lg p-3 mb-2">
+            <div class="stat-title text-xs" data-en="Superheat" data-ar="السوبريتي">Superheat</div>
+            <div class="stat-value text-2xl"><span id="shValue">—</span><span class="text-sm font-normal opacity-60">°C</span></div>
+            <div class="stat-desc text-xs"><span data-en="Saturation:" data-ar="التشبع:">Saturation:</span> <span id="shSatTemp">—</span>°C | <span data-en="Line:" data-ar="الخط:">Line:</span> <span id="shActTemp">—</span>°C</div>
+          </div>
+          <div id="shDiag"></div>
+          <div class="divider"></div>
+          <!-- Subcooling -->
+          <h2 class="text-2xl font-bold mb-2 text-primary">
+            <span data-en="❄️ Subcooling —" data-ar="❄️ التبريد تحت التشبع —">❄️ Subcooling —</span>
+            <span class="calc-ref-name">R-134a</span>
+          </h2>
+          <label class="label cursor-pointer justify-start gap-3 mb-2">
+            <input type="checkbox" id="txvToggle" class="checkbox checkbox-sm checkbox-primary">
+            <span class="label-text" data-en="System has TXV / EEV (expansion valve)" data-ar="النظام يحتوي TXV / EEV (صمام تمديد)">System has TXV / EEV (expansion valve)</span>
+          </label>
+          <div id="txvOffMsg" class="alert alert-info hidden mb-3">
+            <span class="text-sm" data-en="ℹ️ Your system uses a fixed orifice — use the Superheat method." data-ar="ℹ️ النظام يستخدم فتحة ثابتة — استخدم طريقة السوبريتي.">ℹ️ Your system uses a fixed orifice — use the Superheat method.</span>
+          </div>
+          <p id="scDesc" class="text-base-content/60 text-sm mb-4 hidden" data-en="Saturation Temp − Actual Liquid Line Temp = Subcooling." data-ar="حرارة التشبع − حرارة خط السائل الفعلية = التبريد تحت التشبع.">Saturation Temp − Actual Liquid Line Temp = Subcooling.</p>
+          <div id="scContent" class="hidden">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              <div class="form-control">
+                <label class="label"><span class="label-text" data-en="Liquid Line Pressure" data-ar="ضغط خط السائل">Liquid Line Pressure</span></label>
+                <div class="flex items-center gap-3">
+                  <input type="range" id="scSliderPressure" min="50" max="600" value="200" class="range range-sm flex-1">
+                  <input type="number" class="input input-bordered input-sm w-20 text-center" id="scPressure" value="200">
+                  <span class="text-sm opacity-60">PSIG</span>
+                </div>
+              </div>
+              <div class="form-control">
+                <label class="label"><span class="label-text" data-en="Actual Liquid Line Temperature" data-ar="حرارة خط السائل الفعلية">Actual Liquid Line Temperature</span></label>
+                <div class="flex items-center gap-3">
+                  <input type="range" id="scSliderTemp" min="0" max="80" value="40" class="range range-sm flex-1">
+                  <input type="number" class="input input-bordered input-sm w-20 text-center" id="scActualTemp" value="40">
+                  <span class="text-sm opacity-60">°C</span>
+                </div>
+              </div>
+            </div>
+            <div class="stat bg-base-200 rounded-lg p-3 mb-2">
+              <div class="stat-title text-xs" data-en="Subcooling" data-ar="التبريد تحت التشبع">Subcooling</div>
+              <div class="stat-value text-2xl"><span id="scValue">—</span><span class="text-sm font-normal opacity-60">°C</span></div>
+              <div class="stat-desc text-xs"><span data-en="Saturation:" data-ar="التشبع:">Saturation:</span> <span id="scSatTemp">—</span>°C | <span data-en="Line:" data-ar="الخط:">Line:</span> <span id="scActTemp">—</span>°C</div>
+            </div>
+            <div id="scDiag"></div>
+          </div>
+        </div>
+
+        <!-- TARGET PRESSURES -->
+        <div data-page="target" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-4 text-primary">
+            <span data-en="🎯 Target Pressures & Line Diagnostics" data-ar="🎯 الضغوط المستهدفة وتشخيص الخطوط">🎯 Target Pressures & Line Diagnostics</span>
+            <span id="targetRef" class="text-sm font-normal opacity-50"></span>
+          </h2>
+          <div id="targetContent"></div>
+        </div>
+
+        <!-- COMPARE -->
+        <div data-page="compare" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-2 text-primary" data-en="📊 Refrigerant Comparison Charts" data-ar="📊 مخططات مقارنة المبردات">📊 Refrigerant Comparison Charts</h2>
+          <p class="text-base-content/60 text-sm mb-4" data-en="Suction pressure is thermostat-controlled (relatively stable). Discharge pressure rises with outdoor heat." data-ar="ضغط الشفط يتحكّم فيه الثرمستات (ثابت نسبياً). ضغط التفريغ يرتفع مع حرارة الخارج.">Suction pressure is thermostat-controlled (relatively stable). Discharge pressure rises with outdoor heat.</p>
+          <h3 class="text-lg font-semibold text-accent mb-2" data-en="🔵 Low Side (Suction) — Indoor Coil Temp" data-ar="🔵 المنخفض (الشفط) — حرارة ملف المبخر">🔵 Low Side (Suction) — Indoor Coil Temp</h3>
+          <div class="card bg-base-200 shadow-lg mb-6">
+            <div class="card-body p-4"><div style="height:350px;"><canvas id="compareLoCanvas"></canvas></div></div>
+          </div>
+          <div class="divider"></div>
+          <h3 class="text-lg font-semibold text-error mb-2" data-en="🔴 High Side (Discharge) — Outdoor Ambient" data-ar="🔴 العالي (التفريغ) — حرارة المحيط">🔴 High Side (Discharge) — Outdoor Ambient</h3>
+          <div class="card bg-base-200 shadow-lg mb-6">
+            <div class="card-body p-4"><div style="height:350px;"><canvas id="compareHiCanvas"></canvas></div></div>
+          </div>
+        </div>
+
+        <!-- SYSTEM DIAGRAM -->
+        <div data-page="diagram" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-2 text-primary">
+            <span data-en="AC System Pressure Diagram —" data-ar="مخطط ضغط نظام التكييف —">AC System Pressure Diagram —</span>
+            <span id="diagRef" class="text-accent"></span>
+          </h2>
+          <p class="text-base-content/60 text-sm mb-4" data-en="Interactive P&ID. Click components for details." data-ar="مخطط P&ID تفاعلي. انقر للمكوّنات للتفاصيل.">Interactive P&ID. Click components for details.</p>
+          <div class="card bg-base-200 shadow mb-4">
+            <div class="card-body p-4">
+              <label class="label"><span class="label-text" data-en="🌡️ Ambient Temperature" data-ar="🌡️ حرارة المحيط">🌡️ Ambient Temperature</span></label>
+              <div class="flex items-center gap-3">
+                <input type="range" id="diagAmbSlider" min="18" max="55" value="35" class="range range-sm flex-1">
+                <input type="number" class="input input-bordered input-sm w-20 text-center" id="diagAmbInput" value="35">
+                <span class="text-sm opacity-60">°C</span>
+              </div>
+            </div>
+          </div>
+          <div id="diagInfoGrid" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
+          <div id="diagZoomCtrl" class="flex gap-2 items-center mb-2">
+            <button class="btn btn-xs btn-outline" onclick="diagZoom(1.2)" data-en="➕ Zoom In" data-ar="➕ تكبير">➕ Zoom In</button>
+            <button class="btn btn-xs btn-outline" onclick="diagZoom(0.8)" data-en="➖ Zoom Out" data-ar="➖ تصغير">➖ Zoom Out</button>
+            <button class="btn btn-xs btn-outline" onclick="diagReset()" data-en="🔄 Reset" data-ar="🔄 إعادة ضبط">🔄 Reset</button>
+            <span id="diagZoomLevel" class="text-xs opacity-50">100%</span>
+          </div>
+          <div id="jointDiagram" class="w-full min-h-[450px] bg-base-100 rounded-lg border border-base-content/10 overflow-hidden"></div>
+          <div id="diagDetail" class="hidden mt-4 bg-base-200 rounded-lg p-4"></div>
+        </div>
+
+        <!-- ISSUES -->
+        <div data-page="issues" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-4 text-primary">
+            <span data-en="⚠️ Common Issues & Troubleshooting" data-ar="⚠️ المشاكل الشائعة واستكشاف الأخطاء">⚠️ Common Issues & Troubleshooting</span>
+            <span id="issuesRef" class="text-sm font-normal opacity-50"></span>
+          </h2>
+          <div id="issuesContent"></div>
+        </div>
+
+        <!-- SYSTEM CALC -->
+        <div data-page="systemcalc" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-4 text-primary" data-en="🔧 AC System Component Calculator" data-ar="🔧 حاسبة مكونات نظام التكييف">🔧 AC System Component Calculator</h2>
+          <h3 class="text-lg font-semibold mb-3" data-en="Option A: Calculate from Room Size" data-ar="الخيار أ: احسب من حجم الغرفة">Option A: Calculate from Room Size</h3>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div class="form-control"><label class="label"><span class="label-text" data-en="Room Length" data-ar="طول الغرفة">Room Length</span></label><input type="number" id="sysLength" class="input input-bordered input-sm" value="5" min="1" max="50"><span class="text-xs opacity-50 mt-1">meters</span></div>
+            <div class="form-control"><label class="label"><span class="label-text" data-en="Room Width" data-ar="عرض الغرفة">Room Width</span></label><input type="number" id="sysWidth" class="input input-bordered input-sm" value="4" min="1" max="50"><span class="text-xs opacity-50 mt-1">meters</span></div>
+            <div class="form-control"><label class="label"><span class="label-text" data-en="Room Height" data-ar="ارتفاع الغرفة">Room Height</span></label><input type="number" id="sysHeight" class="input input-bordered input-sm" value="2.7" min="2" max="6" step="0.1"><span class="text-xs opacity-50 mt-1">meters</span></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div class="form-control"><label class="label"><span class="label-text" data-en="Climate Zone" data-ar="المناخ">Climate Zone</span></label>
+              <select id="sysClimate" class="select select-bordered select-sm">
+                <option value="1" data-en="Zone 1 — Cool" data-ar="المنطقة 1 — بارد">Zone 1 — Cool</option>
+                <option value="2" selected data-en="Zone 2 — Moderate" data-ar="المنطقة 2 — معتدل">Zone 2 — Moderate</option>
+                <option value="3" data-en="Zone 3 — Hot" data-ar="المنطقة 3 — حار">Zone 3 — Hot</option>
+                <option value="4" data-en="Zone 4 — Extreme / T3" data-ar="المنطقة 4 — شديد / T3">Zone 4 — Extreme / T3</option>
+              </select>
+            </div>
+            <div class="form-control"><label class="label"><span class="label-text" data-en="Insulation" data-ar="جودة العزل">Insulation</span></label>
+              <select id="sysInsulation" class="select select-bordered select-sm">
+                <option value="good" data-en="Good" data-ar="جيد">Good</option>
+                <option value="average" selected data-en="Average" data-ar="متوسط">Average</option>
+                <option value="poor" data-en="Poor" data-ar="ضعيف">Poor</option>
+              </select>
+            </div>
+            <div class="form-control"><label class="label"><span class="label-text" data-en="Windows" data-ar="النوافذ">Windows</span></label>
+              <select id="sysWindows" class="select select-bordered select-sm">
+                <option value="few" data-en="Few" data-ar="قليلة">Few</option>
+                <option value="average" selected data-en="Average" data-ar="متوسط">Average</option>
+                <option value="many" data-en="Many / Large" data-ar="كثيرة">Many / Large</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="calcSystem()" data-en="Calculate from Room" data-ar="احسب من الغرفة">Calculate from Room</button>
+          <div class="divider"></div>
+          <h3 class="text-lg font-semibold mb-3" data-en="Option B: Select by Capacity" data-ar="الخيار ب: اختر حسب القدرة">Option B: Select by Capacity</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            <div class="form-control"><label class="label"><span class="label-text" data-en="System Capacity (BTU/h)" data-ar="قدرة النظام (BTU/h)">System Capacity (BTU/h)</span></label>
+              <select id="sysBTUSelect" class="select select-bordered select-sm">
+                <option value="9000">9,000 BTU — 0.75 Ton</option>
+                <option value="12000">12,000 BTU — 1 Ton</option>
+                <option value="18000" selected>18,000 BTU — 1.5 Ton</option>
+                <option value="24000">24,000 BTU — 2 Ton</option>
+                <option value="30000">30,000 BTU — 2.5 Ton</option>
+                <option value="36000">36,000 BTU — 3 Ton</option>
+                <option value="42000">42,000 BTU — 3.5 Ton</option>
+                <option value="48000">48,000 BTU — 4 Ton</option>
+                <option value="60000">60,000 BTU — 5 Ton</option>
+              </select>
+            </div>
+            <div class="form-control"><label class="label"><span class="label-text" data-en="System Type" data-ar="نوع النظام">System Type</span></label>
+              <select id="sysType" class="select select-bordered select-sm">
+                <option value="split" selected data-en="Split System" data-ar="نظام سبليت">Split System</option>
+                <option value="minisplit" data-en="Mini-Split" data-ar="ميني سبليت">Mini-Split</option>
+                <option value="package" data-en="Packaged Unit" data-ar="وحدة مُجمّعة">Packaged Unit</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="calcDevice()" data-en="Calculate Components" data-ar="احسب المكوّنات">Calculate Components</button>
+          <div class="result-box mt-4 hidden" id="sysResult"></div>
+          <div id="deviceResult" class="mt-4"></div>
+        </div>
+
+        <!-- MAINTENANCE -->
+        <div data-page="maintenance" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-4 text-primary" data-en="🧹 AC Cleaning & Maintenance Guide" data-ar="🧹 دليل تنظيف وصيانة المكيفات">🧹 AC Cleaning & Maintenance Guide</h2>
+          <div id="maintenanceContent"></div>
+        </div>
+
+        <!-- COMMON KNOWLEDGE -->
+        <div data-page="commonknowledge" class="page-section hidden">
+          <h2 class="text-2xl font-bold mb-4 text-primary" id="ckTitle">📖 Common Knowledge — AC Diagnostics & Troubleshooting</h2>
+          <input type="text" class="input input-bordered input-sm w-full mb-4" id="qaSearch" placeholder="🔍 Search questions..." oninput="filterQA()">
+          <div id="commonKnowledgeContent"></div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== SIDEBAR ===== -->
+  <div class="drawer-side">
+    <label for="sidebar-toggle" aria-label="close sidebar" class="drawer-overlay"></label>
+    <aside class="bg-base-200 w-64 min-h-screen flex flex-col">
+      <!-- Sidebar header -->
+      <div class="p-4 border-b border-base-content/10">
+        <div class="flex items-center gap-2">
+          <span class="text-2xl">❄️</span>
+          <div>
+            <div class="font-bold text-sm">AC Refrigerant</div>
+            <div class="text-xs opacity-50">Guide & Calculator</div>
+          </div>
+        </div>
+      </div>
+      <!-- Sidebar menu -->
+      <ul class="menu p-3 flex-1 text-sm" id="sidebarMenu">
+        <li class="menu-title"><span>🏠 Home</span></li>
+        <li><a data-nav="home" class="active-item"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg><span data-en="Home" data-ar="الرئيسية">Home</span></a></li>
+
+        <li class="menu-title mt-2"><span>🚗 Vehicle</span></li>
+        <li><a data-nav="vehicle"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg><span data-en="Vehicle Lookup" data-ar="بحث المركبات">Vehicle Lookup</span></a></li>
+
+        <li class="menu-title mt-2"><span>📖 Reference</span></li>
+        <li><a data-nav="overview"><span data-en="ℹ️ Overview" data-ar="ℹ️ نظرة عامة">ℹ️ Overview</span></a></li>
+        <li><a data-nav="ptchart"><span data-en="📊 PT Chart" data-ar="📊 مخطط الضغط-الحرارة">📊 PT Chart</span></a></li>
+        <li><a data-nav="compare"><span data-en="📊 Compare" data-ar="📊 مقارنة">📊 Compare</span></a></li>
+
+        <li class="menu-title mt-2"><span>🔧 Tools</span></li>
+        <li><a data-nav="calculators"><span data-en="🔧 Calculators" data-ar="🔧 الحاسبات">🔧 Calculators</span></a></li>
+        <li><a data-nav="target"><span data-en="🎯 Target Pressures" data-ar="🎯 الضغوط المستهدفة">🎯 Target Pressures</span></a></li>
+        <li><a data-nav="systemcalc"><span data-en="🔧 System Calc" data-ar="🔧 حاسبة النظام">🔧 System Calc</span></a></li>
+
+        <li class="menu-title mt-2"><span>📐 System</span></li>
+        <li><a data-nav="diagram"><span data-en="📐 System Diagram" data-ar="📐 مخطط النظام">📐 System Diagram</span></a></li>
+
+        <li class="menu-title mt-2"><span>🛠️ Help</span></li>
+        <li><a data-nav="instructions"><span data-en="📋 Instructions" data-ar="📋 التعليمات">📋 Instructions</span></a></li>
+        <li><a data-nav="issues"><span data-en="⚠️ Issues" data-ar="⚠️ المشاكل">⚠️ Issues</span></a></li>
+        <li><a data-nav="maintenance"><span data-en="🧹 Maintenance" data-ar="🧹 الصيانة">🧹 Maintenance</span></a></li>
+        <li><a data-nav="commonknowledge"><span data-en="📖 Common Knowledge" data-ar="📖 معلومات عامة">📖 Common Knowledge</span></a></li>
+      </ul>
+      <!-- Sidebar footer -->
+      <div class="p-3 border-t border-base-content/10 text-xs opacity-50 text-center">
+        <span data-en="Data sourced from NIST thermodynamic library" data-ar="البيانات من مكتبة NIST الديناميكية الحرارية">Data sourced from NIST thermodynamic library</span>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- PWA Install Banner -->
+<div class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-gradient-to-r from-accent2 to-accent text-white px-6 py-3 rounded-xl shadow-2xl z-50 hidden items-center gap-3 font-semibold cursor-pointer" id="installBanner">
+  <span>📲 <span data-en="Install this app for offline use" data-ar="ثبّت هذا التطبيق للاستخدام بدون إنترنت">Install this app for offline use</span></span>
+  <button class="btn btn-xs btn-ghost text-white" id="installDismiss">✕</button>
+</div>
+
+<!-- ===== SCRIPTS ===== -->
+<!-- Data files (unchanged from v1) -->
+<script src="js/data.js"></script>
+<script src="js/instructions.js"></script>
+<script src="js/issues.js"></script>
+<script src="js/knowledge.js"></script>
+<script src="js/devices.js"></script>
+<!-- App modules (refactored) -->
+<script src="js/charts.js"></script>
+<script src="js/diagram.js"></script>
+<script src="js/calculators.js"></script>
+<script src="js/vehicle-lookup.js"></script>
+<script src="js/app.js"></script>
+
+<!-- PWA install prompt -->
+<script>
+(function() {
+  var deferredPrompt = null;
+  var banner = document.getElementById('installBanner');
+  var dismissBtn = document.getElementById('installDismiss');
+  window.addEventListener('beforeinstallprompt', function(e) {
+    e.preventDefault();
+    deferredPrompt = e;
+    setTimeout(function() { banner.classList.add('flex'); banner.classList.remove('hidden'); }, 2000);
+  });
+  banner.addEventListener('click', function(ev) {
+    if (ev.target === dismissBtn || ev.target.id === 'installDismiss') {
+      banner.classList.remove('flex'); banner.classList.add('hidden'); return;
+    }
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(function(result) {
+        if (result.outcome === 'accepted') { banner.classList.remove('flex'); banner.classList.add('hidden'); }
+        deferredPrompt = null;
+      });
+    } else {
+      var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      if (isIOS) alert('To install: tap the Share button then "Add to Home Screen"');
+      banner.classList.remove('flex'); banner.classList.add('hidden');
+    }
+  });
+  window.addEventListener('appinstalled', function() { banner.classList.remove('flex'); banner.classList.add('hidden'); deferredPrompt = null; });
+  if (/iPad|iPhone|iPod/.test(navigator.userAgent) && !window.navigator.standalone) {
+    setTimeout(function() { if (!sessionStorage.getItem('iosInstallDismissed')) { banner.classList.add('flex'); banner.classList.remove('hidden'); } }, 3000);
+  }
+})();
+</script>
+<!-- Service Worker -->
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function() {
+    navigator.serviceWorker.register('sw.js').then(function(reg) {
+      console.log('[PWA] ServiceWorker registered, scope:', reg.scope);
+    }).catch(function(err) { console.error('[PWA] SW registration failed:', err); });
+  });
+}
+</script>
+</body>
+</html>
